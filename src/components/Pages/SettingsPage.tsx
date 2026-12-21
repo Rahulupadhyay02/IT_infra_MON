@@ -8,7 +8,7 @@ interface SettingsPageProps {
 }
 
 const SettingsPage: React.FC<SettingsPageProps> = ({ sidebarCollapsed }) => {
-  const { data, loading, error } = useFirebaseData();
+  const { data } = useFirebaseData();
 
   // Get the latest timestamp's data
   const timestamps = Object.keys(data?.monitoring?.['server-info'] || {}).sort().reverse();

@@ -1,23 +1,21 @@
-import React, { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { BarChart3, Cloud, Ticket, Monitor, Bot, TrendingUp } from 'lucide-react';
+
+import { useAuth } from '../../hooks/useAuth';
+import { canVisit } from '../../data/access';
 
 const NavigationTabs = () => {
+  const { role } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('overview');
 
   const tabs = [
-    { id: 'overview', label: 'Overview', path: '/' },
+    { id: 'overview', label: 'Overview', path: '/dashboard' },
     { id: 'monitoring', label: 'Monitoring', path: '/system-health' },
     { id: 'infrastructure', label: 'Security & Diagnostics', path: '/security-diagnostics' },
-    { id: 'automation', label: 'Automation', path: '/automation-tasks' }
-  ];
-
-  const handleTabChange = (tab: string, path: string) => {
-    setActiveTab(tab);
-    navigate(path);
-  };
+    { id: 'automation', label: 'Automation', path: '/automation-tasks' },
+    { id: 'tickets', label: 'My Tickets', path: '/tickets' },
+    { id: 'helpdesk', label: 'Helpdesk', path: '/it-tickets' }
+  ].filter(tab => canVisit(role, tab.path));
 
   return (
     <div className="bg-white border-b border-gray-200">
@@ -25,10 +23,10 @@ const NavigationTabs = () => {
         {tabs.map((tab) => (
           <button
             key={tab.id}
-            onClick={() => handleTabChange(tab.id, tab.path)}
+            onClick={() => navigate(tab.path)}
             className={`
               py-4 px-1 inline-flex items-center border-b-2 font-medium text-sm transition-all duration-200
-              ${activeTab === tab.id
+              ${location.pathname === tab.path
                 ? 'border-blue-600 bg-blue-300 text-white'
                 : 'border-transparent text-gray-500 hover:bg-blue-600 hover:text-white'
               }

@@ -65,7 +65,7 @@ const LoadBalancersPage: React.FC<LoadBalancersPageProps> = ({ sidebarCollapsed 
       threshold: '3'
     },
     targets: [
-      { id: 'i-001', status: 'healthy', address: network.dns.servers[0] || '127.0.0.1' }
+      { id: 'i-001', status: 'healthy', address: serverInfo.systemInfo?.basics?.hostname || 'Not reported' }
     ]
   };
 

@@ -56,40 +56,6 @@ export const SearchBar: React.FC = () => {
     }
   };
 
-  const scrollToElement = (elementId: string) => {
-    const element = document.getElementById(elementId);
-    if (element) {
-      // First remove any existing highlights
-      document.querySelectorAll('.highlight-search').forEach(el => {
-        el.classList.remove('highlight-search');
-        el.classList.remove('search-highlight-pulse');
-      });
-
-      // Calculate the header height (assuming your fixed header is 160px)
-      const headerHeight = 160;
-      
-      // Get the element's position relative to the viewport
-      const elementRect = element.getBoundingClientRect();
-      const absoluteElementTop = elementRect.top + window.pageYOffset;
-      
-      // Scroll the element into view with offset for the header
-      window.scrollTo({
-        top: absoluteElementTop - headerHeight - 20, // 20px extra padding
-        behavior: 'smooth'
-      });
-
-      // Add highlight effects
-      element.classList.add('highlight-search');
-      element.classList.add('search-highlight-pulse');
-      
-      // Remove highlight after animation
-      setTimeout(() => {
-        element.classList.remove('highlight-search');
-        element.classList.remove('search-highlight-pulse');
-      }, 3000);
-    }
-  };
-
   const handleResultClick = async (result: SearchResult['item']) => {
     setIsOpen(false);
     setQuery('');

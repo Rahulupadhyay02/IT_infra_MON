@@ -111,7 +111,8 @@ export interface Ticket {
   created: string;
 }
 
-interface ServerInfo {
+export interface ServerInfo {
+  instanceId?: string;
   backups?: {
     error: string;
   };
@@ -132,11 +133,8 @@ interface ServerInfo {
     usage: {
       idle: number;
       iowait: number;
-      loadAverages: {
-        '15min': number;
-        '1min': number;
-        '5min': number;
-      };
+      loadAverages?: Partial<Record<'1min' | '5min' | '15min', number>>;
+      sampleSeconds?: number;
       overall: number;
       system: number;
       user: number;
@@ -182,10 +180,15 @@ interface ServerInfo {
       total: number;
     };
     dns: {
-      cacheSize: number;
-      responseTime: number;
-      servers: string[];
+      source?: 'windows' | 'unavailable';
+      cacheSize?: number;
+      responseTime?: number;
+      servers?: string[];
     };
+  };
+  services?: {
+    total: number;
+    running?: Array<{ name: string; displayName?: string; pid?: number }>;
   };
   processes: {
     summary: {
@@ -206,8 +209,8 @@ interface ServerInfo {
       FriendlyName: string;
       HealthStatus: string;
       MediaType: string;
-      OperationalStatus: string;
-      Size: number;
+      OperationalStatus: string | string[];
+      Size: number | string;
     }>;
   };
   storage: {
@@ -249,9 +252,9 @@ interface ServerInfo {
 }
 
 interface ProcessInfo {
-  cpu_percent: number;
+  cpu_percent?: number;
   create_time: number;
-  memory_percent: number;
+  memory_percent?: number;
   name: string;
   num_threads: number;
   pid: number;

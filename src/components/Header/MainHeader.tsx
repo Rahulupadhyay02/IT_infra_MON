@@ -1,10 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Settings } from 'lucide-react';
 import SearchBar from '../Search/SearchBar';
 import { useNavigate } from 'react-router-dom';
 import logo from '../../assets/images/logo.png';
 
+import { useAuth } from '../../hooks/useAuth';
+import { canMonitor } from '../../data/access';
+
 const MainHeader = () => {
+  const { role } = useAuth();
   const navigate = useNavigate();
   const [isLoaded, setIsLoaded] = useState(false);
 
@@ -37,7 +41,7 @@ const MainHeader = () => {
           RR Group
         </div>
       </div>
-      <div className="flex items-center gap-4 relative z-10">
+      {canMonitor(role) && <div className="flex items-center gap-4 relative z-10">
         <div 
           className={`relative transition-all duration-1000 delay-500 ${
             isLoaded ? 'opacity-100 scale-100' : 'opacity-0 scale-90'
@@ -54,7 +58,7 @@ const MainHeader = () => {
           <Settings className="w-4 h-4 animate-pulse" />
           Settings
         </button>
-      </div>
+      </div>}
     </header>
   );
 };

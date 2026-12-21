@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useFirebaseData } from '../../hooks/useFirebaseData';
-import { Package, RefreshCw, CheckCircle, XCircle, AlertCircle, Clock, Download } from 'lucide-react';
+import { Package, RefreshCw, CheckCircle, AlertCircle, Clock, Download } from 'lucide-react';
 import PageWrapper from './PageWrapper';
 
 interface PatchManagementPageProps {

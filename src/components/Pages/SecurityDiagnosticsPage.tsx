@@ -1,3 +1,5 @@
+import { dnsServers, percent, physicalCapacity } from '../../monitoring/metrics';
+import type { ServerInfo } from '../../types/monitoring';
 import React from 'react';
 import PageWrapper from './PageWrapper';
 import { useFirebaseData } from '../../hooks/useFirebaseData';
@@ -9,7 +11,7 @@ interface SecurityDiagnosticsPageProps {
 const SecurityDiagnosticsPage: React.FC<SecurityDiagnosticsPageProps> = ({ sidebarCollapsed }) => {
   const { data, loading, error } = useFirebaseData();
 
-  let serverInfo: any = null;
+  let serverInfo: ServerInfo | null = null;
   if (data && data.monitoring && data.monitoring['server-info']) {
     const timestamps = Object.keys(data.monitoring['server-info']).sort().reverse();
     if (timestamps.length > 0) {
@@ -36,7 +38,7 @@ const SecurityDiagnosticsPage: React.FC<SecurityDiagnosticsPageProps> = ({ sideb
   }
 
   // Extract live data
-  const firewall = serverInfo.firewall || {};
+  const firewall = serverInfo.firewall;
   const disks = (serverInfo.smart && serverInfo.smart.disks) || [];
   const backupError = serverInfo.backups?.error || 'No backup error.';
   const mysqlError = serverInfo.mysql?.error || 'No MySQL error.';
@@ -62,9 +64,9 @@ const SecurityDiagnosticsPage: React.FC<SecurityDiagnosticsPageProps> = ({ sideb
           <h2 className="text-xl font-semibold mb-4">Disk SMART Health</h2>
           <ul>
             {disks.length === 0 && <li className="text-gray-500">No disk data available.</li>}
-            {disks.map((disk: any, idx: number) => (
+            {disks.map((disk, idx) => (
               <li key={idx} className="mb-2">
-                <span className="font-medium">{disk.FriendlyName || disk.DeviceId}</span> ({disk.MediaType}, {Math.round((disk.Size || 0) / 1e9)}GB): <span className={disk.HealthStatus === 'Healthy' ? 'text-green-600' : 'text-yellow-600'}>{disk.HealthStatus}</span> <span className={disk.OperationalStatus === 'OK' ? 'text-green-600' : 'text-red-600'}>({disk.OperationalStatus})</span>
+                <span className="font-medium">{disk.FriendlyName || disk.DeviceId}</span> ({disk.MediaType}, {physicalCapacity(disk.Size)?.binary ?? '—'}): <span className={disk.HealthStatus === 'Healthy' ? 'text-green-600' : 'text-yellow-600'}>{disk.HealthStatus}</span> <span className={String(disk.OperationalStatus) === 'OK' ? 'text-green-600' : 'text-red-600'}>({[disk.OperationalStatus].flat().join(', ') || '—'})</span>
               </li>
             ))}
           </ul>
@@ -80,8 +82,7 @@ const SecurityDiagnosticsPage: React.FC<SecurityDiagnosticsPageProps> = ({ sideb
         {/* Network Diagnostics */}
         <div className="bg-white rounded-xl shadow p-6">
           <h2 className="text-xl font-semibold mb-4">Network Diagnostics</h2>
-          <div className="mb-2">DNS Response Time: <span className={network.dns && network.dns.responseTime < 100 ? 'text-green-600' : 'text-red-600'}>{network.dns ? network.dns.responseTime : 'N/A'} ms</span></div>
-          <div className="mb-2">DNS Servers: {network.dns && network.dns.servers ? network.dns.servers.join(', ') : 'N/A'}</div>
+          <div className="mb-2">DNS Servers: {dnsServers(network.dns)}</div>
           <div>Connections: {network.connections ? Object.entries(network.connections).map(([k, v]) => `${k}: ${v}`).join(', ') : 'N/A'}</div>
         </div>
         {/* Top Processes */}
@@ -90,9 +91,9 @@ const SecurityDiagnosticsPage: React.FC<SecurityDiagnosticsPageProps> = ({ sideb
           <div className="text-xs text-gray-500 mb-2">CPU usage is per core. 800% = 100% on 8 cores.</div>
           <ul>
             {topProcesses.length === 0 && <li className="text-gray-500">No process data available.</li>}
-            {topProcesses.map((proc: any, idx: number) => (
+            {topProcesses.map((proc, idx) => (
               <li key={idx} className="mb-2">
-                <span className="font-medium">{proc.name}</span>: CPU <span className="text-blue-600">{proc.cpu_percent?.toFixed(2)}%</span>, MEM <span className="text-purple-600">{proc.memory_percent?.toFixed(2)}%</span> <span className="text-gray-500">({proc.status})</span>
+                <span className="font-medium">{proc.name}</span>: CPU <span className="text-blue-600">{percent(proc.cpu_percent, true)}</span>, MEM <span className="text-purple-600">{percent(proc.memory_percent)}</span> <span className="text-gray-500">({proc.status})</span>
               </li>
             ))}
           </ul>

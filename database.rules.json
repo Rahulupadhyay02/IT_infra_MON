@@ -1,0 +1,114 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "tickets": {
+      ".indexOn": [
+        "creatorUid"
+      ],
+      ".read": "auth != null && auth.token.role != 'ingestion' && ((auth.token.role == 'helpdesk' || auth.token.role == 'admin') || (query.orderByChild == 'creatorUid' && query.equalTo == auth.uid))",
+      "$ticket": {
+        ".read": "auth != null && auth.token.role != 'ingestion' && (data.child('creatorUid').val() == auth.uid)",
+        ".write": "auth != null && auth.token.role != 'ingestion' && (!data.exists() && newData.child('creatorUid').val() == auth.uid && newData.child('status').val() == 'Open' && !newData.hasChild('comments') && !newData.hasChild('comment') && !newData.hasChild('statusRevision') && !newData.hasChild('revision'))",
+        ".validate": "newData.hasChildren(['creatorUid','title','description','status','createdAt','updatedAt']) && (!data.exists() || ((newData.child('title').val() == data.child('title').val() && newData.child('description').val() == data.child('description').val() && newData.child('revision').val() == data.child('revision').val()) || ((!data.child('revision').exists() && newData.child('revision').val() == 1) || (data.child('revision').isNumber() && newData.child('revision').val() == data.child('revision').val() + 1))) && ((newData.child('status').val() == data.child('status').val() && newData.child('statusRevision').val() == data.child('statusRevision').val()) || ((!data.child('statusRevision').exists() && newData.child('statusRevision').val() == 1) || (data.child('statusRevision').isNumber() && newData.child('statusRevision').val() == data.child('statusRevision').val() + 1))))",
+        "title": {
+          ".write": "auth != null && auth.token.role != 'ingestion' && (data.parent().child('creatorUid').val() == auth.uid && newData.exists())",
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 200"
+        },
+        "description": {
+          ".write": "auth != null && auth.token.role != 'ingestion' && (data.parent().child('creatorUid').val() == auth.uid && newData.exists())",
+          ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 10000"
+        },
+        "creatorUid": {
+          ".validate": "newData.isString()"
+        },
+        "createdAt": {
+          ".validate": "newData.val() == now"
+        },
+        "updatedAt": {
+          ".write": "auth != null && auth.token.role != 'ingestion' && ((data.parent().child('creatorUid').val() == auth.uid || ((auth.token.role == 'helpdesk' || auth.token.role == 'admin') && data.parent().exists())) && newData.exists())",
+          ".validate": "newData.val() == now"
+        },
+        "status": {
+          ".write": "auth != null && auth.token.role != 'ingestion' && ((auth.token.role == 'helpdesk' || auth.token.role == 'admin') && data.parent().exists() && newData.exists())",
+          ".validate": "newData.val() == 'Open' || newData.val() == 'In Progress' || newData.val() == 'Resolved' || newData.val() == 'Closed'"
+        },
+        "revision": {
+          ".write": "auth != null && auth.token.role != 'ingestion' && (data.parent().child('creatorUid').val() == auth.uid && newData.exists())",
+          ".validate": "newData.isNumber()"
+        },
+        "statusRevision": {
+          ".write": "auth != null && auth.token.role != 'ingestion' && ((auth.token.role == 'helpdesk' || auth.token.role == 'admin') && data.parent().exists() && newData.exists())",
+          ".validate": "newData.isNumber()"
+        },
+        "comments": {
+          "$id": {
+            ".write": "auth != null && auth.token.role != 'ingestion' && ((auth.token.role == 'helpdesk' || auth.token.role == 'admin') && data.parent().parent().exists() && !data.exists() && newData.exists())",
+            ".validate": "newData.hasChildren(['author','text','status','createdAt'])",
+            "author": {
+              ".validate": "newData.val() == auth.uid"
+            },
+            "text": {
+              ".validate": "newData.isString() && newData.val().length <= 10000"
+            },
+            "status": {
+              ".validate": "newData.val() == newData.parent().parent().parent().child('status').val()"
+            },
+            "createdAt": {
+              ".validate": "newData.val() == now"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "monitoring": {
+      ".read": "auth != null && (auth.token.role == 'viewer' || auth.token.role == 'operator' || auth.token.role == 'admin')",
+      "info": {
+        "$asset": {
+          ".write": "auth != null && (auth.token.role == 'operator' || auth.token.role == 'admin') && newData.exists() && !data.child('archivedAt').exists() && ((!data.child('revision').exists() && newData.child('revision').val() == 1) || (data.child('revision').isNumber() && newData.child('revision').val() == data.child('revision').val() + 1)) && newData.child('updatedBy').val() == auth.uid && newData.child('updatedAt').val() == now && (!data.exists() || (newData.child('createdAt').val() == data.child('createdAt').val() && newData.child('createdManually').val() == data.child('createdManually').val()))",
+          ".validate": "newData.hasChildren(['updatedAt','updatedBy','revision'])",
+          "revision": {
+            ".validate": "newData.isNumber()"
+          },
+          "updatedBy": {
+            ".validate": "newData.isString()"
+          },
+          "updatedAt": {
+            ".validate": "newData.isNumber()"
+          },
+          "createdAt": {
+            ".validate": "newData.val() == now || newData.val() == data.val()"
+          },
+          "createdManually": {
+            ".validate": "newData.val() == true || newData.val() == data.val()"
+          },
+          "archivedAt": {
+            ".validate": "newData.val() == now"
+          },
+          "$field": {
+            ".validate": "newData.isString() && newData.val().length <= 2000"
+          }
+        }
+      },
+      "server-info": {
+        "$sample": {
+          ".write": "auth != null && (auth.token.role == 'ingestion') && !data.exists() && newData.exists()",
+          ".validate": "newData.hasChildren(['timestamp','systemInfo','cpu','memory','storage','network','processes']) && newData.child('timestamp').isString() && newData.child('systemInfo/basics/hostname').isString() && newData.child('cpu/usage/overall').isNumber() && newData.child('memory/physical/total').isNumber() && newData.child('network/connections/total').isNumber() && newData.child('processes/summary/total').isNumber()"
+        }
+      }
+    },
+    "automationTasks": {
+      ".read": "auth != null && (auth.token.role == 'operator' || auth.token.role == 'admin')",
+      "$task": {
+        ".write": "auth != null && (auth.token.role == 'operator' || auth.token.role == 'admin')",
+        ".validate": "newData.hasChildren(['name','status','schedule']) && newData.child('name').isString() && newData.child('schedule').isString() && newData.child('status').isString()"
+      }
+    }
+  }
+}

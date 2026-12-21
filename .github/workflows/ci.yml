@@ -1,0 +1,117 @@
+name: Checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.15.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm run test:rules
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: npm run test:ingestion
+
+  backend:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pip check
+      - run: python -m compileall -q agent.py agent_auth.py monitor_fetcher.py scripts backend
+      - run: python -m unittest discover -s tests -v
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: monitor_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d monitor_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      TEST_POSTGRES_URL: postgresql://postgres:fixture@127.0.0.1:5432/monitor_test
+      TEST_MIGRATION_URL: postgresql://postgres:fixture@127.0.0.1:5432/migration_test
+      TEST_REDIS_URL: redis://127.0.0.1:6379/0
+      NATIVE_POSTGRES: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: PGPASSWORD=fixture createdb -h 127.0.0.1 -U postgres migration_test
+      - run: python -m unittest discover -s tests -v
+      - run: python -m backend.benchmark --hosts 1000 --rounds 2
+
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      POSTGRES_PASSWORD: DisposableComposeFixture
+      MONITOR_DB_PASSWORD: DisposableAppFixture
+      FIREBASE_PROJECT_ID: demo-infra-mon
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the loopback stack with synthetic data
+        run: |
+          echo '{"hosts":[{"id":"demo","token_env":"DEMO_TOKEN"}]}' > hosts.json
+          echo "DEMO_TOKEN=$(openssl rand -hex 24)" > runtime.env
+          docker compose up --build --wait --wait-timeout 180
+          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8080/readyz
+          curl -fsS http://127.0.0.1:8080/dashboard | grep 'id="root"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/hosts)" = 401
+          docker compose exec -T api python - <<'PY'
+          import os
+          import httpx
+          from backend.benchmark import sample
+          from backend.store import utcnow
+          response = httpx.post("http://127.0.0.1:8000/api/v1/hosts/demo/samples",
+              headers={"Authorization": "Bearer " + os.environ["DEMO_TOKEN"]},
+              json=sample("demo", utcnow()))
+          assert response.status_code == 201, response.status_code
+          PY
+      - name: Check a backup in an isolated database
+        run: |
+          sh scripts/backup.sh smoke.dump
+          sh scripts/verify-restore.sh smoke.dump
+      - if: always()
+        run: docker compose down --volumes
+

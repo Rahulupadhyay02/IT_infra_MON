@@ -1,74 +1,64 @@
-import React from 'react';
-import { MonitoringData } from '../../types/monitoring';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Cell, Line, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar, LineChart } from 'recharts';
+import type { ServerInfo } from '../../types/monitoring';
+import { HistoryChart, StateRadar } from './HealthCharts';
+import UsageGauge from './UsageGauge';
+import { count, nonNegative, percent, type HealthPoint } from '../../monitoring/metrics';
+import UsageBar from './UsageBar';
 
 interface CPUMetricsProps {
-  data: MonitoringData['monitoring']['server-info'][string]['cpu'];
+  data?: ServerInfo['cpu'];
   instanceId: string;
+  points?: HealthPoint[];
   exportMode?: boolean;
 }
 
-const CPUMetrics: React.FC<CPUMetricsProps> = ({ data, instanceId, exportMode = false }) => {
-  const cpuData = [
-    { name: '1 min', value: data.usage.loadAverages['1min'] },
-    { name: '5 min', value: data.usage.loadAverages['5min'] },
-    { name: 'Current', value: data.usage.overall }
-  ];
-
-  const AI_BAR_COLORS = ['#7F1DFF', '#00E6D8', '#FFB300'];
-
+export default function CPUMetrics({ data, exportMode, points = [] }: CPUMetricsProps) {
+  const usage = data?.usage;
+  const processors = Array.isArray(data?.perCore) ? data.perCore.filter(Boolean) : [];
+  const timed = !!usage?.sampleSeconds && processors.length > 0;
+  const radar = timed && processors.length >= 3 && processors.length <= 16 &&
+    processors.every(core => nonNegative(core.usage) && core.usage <= 100);
+  const trend = points.filter(point => point.cpu !== null).length >= 2;
   return (
-    <div className={`bg-white rounded-lg shadow p-6 ${exportMode ? '' : 'fade-in'}`}>
+    <div className={`bg-white p-6 ${exportMode ? '' : 'fade-in'}`}>
       <h3 className="text-lg font-semibold text-slate-800 mb-4">CPU Metrics</h3>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-        <div className="bg-gray-50 p-4 rounded-lg">
-          <p className="text-sm text-gray-600">Current Usage</p>
-          <p className="text-2xl font-bold text-blue-600">{data.usage.overall}%</p>
+      <dl className="grid gap-4 sm:grid-cols-3">
+        {[
+          ['Overall usage', percent(usage?.overall)],
+          ['Physical cores', count(data?.hardware?.cores) || '—'],
+          ['Logical processors', count(data?.hardware?.threads) || '—'],
+        ].map(([label, value]) => (
+          <div key={label} className="bg-slate-50 p-4 rounded-lg">
+            <dt className="text-sm text-slate-600">{label}</dt>
+            <dd className="text-2xl font-bold text-blue-600">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className={`grid gap-5 mt-5 ${radar ? 'lg:grid-cols-2' : ''}`}>
+        <div className="min-w-0">
+          <h4 className="font-semibold text-slate-700 mb-2">{trend ? 'Recent CPU usage' : 'Overall CPU usage'}</h4>
+          {trend ? <HistoryChart points={points} cpu /> :
+            <div className="h-44"><UsageGauge label="CPU used" value={usage?.overall ?? null} tone="violet" /></div>}
         </div>
-        <div className="bg-gray-50 p-4 rounded-lg">
-          <p className="text-sm text-gray-600">CPU Cores</p>
-          <p className="text-2xl font-bold text-blue-600">{data.hardware.cores}</p>
-        </div>
-        <div className="bg-gray-50 p-4 rounded-lg">
-          <p className="text-sm text-gray-600">5min Average</p>
-          <p className="text-2xl font-bold text-blue-600">{data.usage.loadAverages['5min']}%</p>
-        </div>
+        {radar && (
+          <div className="min-w-0">
+            <h4 className="font-semibold text-slate-700 mb-2">Logical processor usage</h4>
+            <StateRadar cpu rows={processors.map(core => ({ name: `CPU ${core.id}`, value: core.usage }))} />
+          </div>
+        )}
       </div>
-      <div className="h-64">
-        <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={cpuData} margin={{ top: 16, right: 24, left: 0, bottom: 0 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#E0E7FF" />
-            <XAxis dataKey="name" stroke="#64748B" />
-            <YAxis domain={[0, 100]} stroke="#64748B" />
-            <Tooltip contentStyle={{ background: 'rgba(30,41,59,0.95)', color: '#fff', borderRadius: '0.75rem', border: '1px solid #7F1DFF', boxShadow: '0 4px 24px #7F1DFF22' }} labelStyle={{ color: '#7F1DFF' }} />
-            <Legend iconType="circle" wrapperStyle={{ color: '#64748B', fontWeight: 600 }} />
-            <Line type="monotone" dataKey="value" stroke="#7F1DFF" strokeWidth={3} dot={{ r: 6, fill: '#7F1DFF', stroke: '#fff', strokeWidth: 2 }} name="CPU Usage (%)" isAnimationActive={!exportMode} label={{ position: 'top', fill: '#7F1DFF', fontWeight: 700, fontSize: 12, formatter: (v: number) => `${v}%` }} />
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
-      {/* Per-Core Usage Chart */}
-      {data.perCore && data.perCore.length > 0 && (
-        <div className="mt-8">
-          <h4 className="text-md font-semibold text-slate-700 mb-2">Per-Core Usage</h4>
-          <div className="h-56">
-            <ResponsiveContainer width="100%" height="100%">
-              <RadarChart cx="50%" cy="50%" outerRadius="80%" data={data.perCore.map(core => ({
-                core: `Core ${core.id}`,
-                usage: core.usage
-              }))}>
-                <PolarGrid />
-                <PolarAngleAxis dataKey="core" />
-                <PolarRadiusAxis angle={30} domain={[0, 100]} />
-                <Radar name="Usage (%)" dataKey="usage" stroke="#00E6D8" fill="#00E6D8" fillOpacity={0.6} />
-                <Tooltip formatter={(value) => `${value}%`} />
-                <Legend />
-              </RadarChart>
-            </ResponsiveContainer>
+      {timed ? (
+        <div className="mt-5">
+          {!radar && <h4 className="font-semibold text-slate-700 mb-3">Logical processor usage</h4>}
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-6 gap-y-3">
+            {processors.map(core => (
+              <div key={core.id}>
+                <span className="text-sm text-slate-600">CPU {core.id}</span>
+                <UsageBar label={`CPU ${core.id} usage`} value={core.usage} />
+              </div>
+            ))}
           </div>
         </div>
-      )}
+      ) : <p className="mt-4 text-sm text-slate-600">No timed per-processor readings in this sample.</p>}
     </div>
   );
-};
-
-export default CPUMetrics; 
+}

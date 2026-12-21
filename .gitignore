@@ -23,3 +23,21 @@ dist-ssr
 *.sln
 *.sw?
 .env
+
+# Python environments and bytecode
+.venv/
+__pycache__/
+*.py[cod]
+*-firebase-adminsdk-*.json
+.firebase/
+*-debug.log*
+
+# Local host registry, credentials and telemetry
+hosts.json
+var/
+*.sqlite3*
+
+# Private container configuration and database backups
+runtime.env
+*.dump
+*.dump.partial.*

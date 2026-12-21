@@ -3,29 +3,29 @@ import PageWrapper from './PageWrapper';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import html2canvas from 'html2canvas';
+import { useFleet } from '../../hooks/useFleet';
 import { useFirebaseData } from '../../hooks/useFirebaseData';
 import type { jsPDF as JsPDFType } from 'jspdf';
 
 // Import all necessary components
 import CPUMetrics from '../Monitoring/CPUMetrics';
 import MemoryMetrics from '../Monitoring/MemoryMetrics';
-import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
+import { BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 
 // --- HELPER FUNCTIONS ---
-function flattenObject(obj: any, prefix = ''): Record<string, any> {
-    // This function is now robust
-    return Object.keys(obj || {}).reduce((acc, k) => {
+function flattenObject(obj: object, prefix = ''): Record<string, string> {
+    return Object.entries(obj).reduce<Record<string, string>>((acc, [k, value]: [string, unknown]) => {
         const pre = prefix.length ? prefix + '.' : '';
         const key = pre + k;
-        if (typeof obj[k] === 'object' && obj[k] !== null && !Array.isArray(obj[k])) {
-            Object.assign(acc, flattenObject(obj[k], key));
-        } else if (Array.isArray(obj[k])) {
-            acc[key] = `[${obj[k].length} items]`;
+        if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+            Object.assign(acc, flattenObject(value, key));
+        } else if (Array.isArray(value)) {
+            acc[key] = `[${value.length} items]`;
         } else {
-            acc[key] = obj[k];
+            acc[key] = String(value ?? '');
         }
         return acc;
-    }, {} as Record<string, any>);
+    }, {});
 }
 
 async function addSectionToPDF(doc: JsPDFType, sectionId: string, title: string) {
@@ -46,7 +46,6 @@ async function addSectionToPDF(doc: JsPDFType, sectionId: string, title: string)
     const bottomMargin = 15;
     const titleGap = 8;
     const sectionWidth = pageWidth - (marginX * 2);
-    const titleHeight = 8;
     const firstPageImageTop = topMargin + titleGap;
     const firstPageAvailableHeight = pageHeight - firstPageImageTop - bottomMargin;
     const followingPageTop = 15;
@@ -104,9 +103,6 @@ async function addSectionToPDF(doc: JsPDFType, sectionId: string, title: string)
         currentOffsetPx += sliceHeightPx;
         isFirstSlice = false;
     }
-
-    // @ts-ignore
-    doc.lastAutoTable.finalY = followingPageTop + Math.min(followingPageAvailableHeight, (canvas.height % followingPageSliceHeightPx || followingPageSliceHeightPx) * scaleRatio);
 }
 
 // --- REACT COMPONENT ---
@@ -115,27 +111,34 @@ interface ReportPageProps {
 }
 
 const Report: React.FC<ReportPageProps> = ({ sidebarCollapsed }) => {
-    const { data } = useFirebaseData();
+    const { host } = useFleet();
+    const { data, history } = useFirebaseData();
     const [downloading, setDownloading] = useState<string | null>(null);
     const [exportingSystemId, setExportingSystemId] = useState<string | null>(null);
 
     const systems = React.useMemo(() =>
-        Object.values(data?.monitoring?.['server-info'] || {}).map((serverInfo: any) => ({
-            id: serverInfo?.systemInfo?.basics?.hardware?.serialNumber || serverInfo?.instanceId || 'N/A',
+        Object.values(data?.monitoring?.['server-info'] || {}).map(serverInfo => ({
+            id: serverInfo?.systemInfo?.basics?.hardware?.serialNumber || serverInfo?.instanceId || host?.id || 'N/A',
             name: serverInfo?.systemInfo?.basics?.hostname || 'Unknown System',
             fullDetails: serverInfo,
         })).filter(system => system.id !== 'N/A'),
-    [data]);
+    [data, host?.id]);
 
     useEffect(() => {
         if (!exportingSystemId) return;
 
         const system = systems.find(s => s.id === exportingSystemId);
-        if (!system) return;
+        if (!system) {
+            setDownloading(null);
+            setExportingSystemId(null);
+            return;
+        }
+        let cancelled = false;
 
         const generatePdf = async () => {
             await new Promise(res => setTimeout(res, 1200));
 
+            if (cancelled) return;
             const doc = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
             doc.text(`${system.name} - Full Report`, 14, 20);
             autoTable(doc, {
@@ -146,48 +149,39 @@ const Report: React.FC<ReportPageProps> = ({ sidebarCollapsed }) => {
             
             // Capture all sections sequentially onto new pages for clarity
             doc.addPage();
-            // @ts-ignore
-            doc.lastAutoTable.finalY = 0;
             await addSectionToPDF(doc, 'sh-cpu-metrics', 'System Health: CPU');
 
             doc.addPage();
-            // @ts-ignore
-            doc.lastAutoTable.finalY = 0;
             await addSectionToPDF(doc, 'sh-memory-metrics', 'System Health: Memory');
 
             doc.addPage();
-            // @ts-ignore
-            doc.lastAutoTable.finalY = 0;
             await addSectionToPDF(doc, 'cw-cpu-utilization', 'CloudWatch: CPU Utilization');
 
             doc.addPage();
-            // @ts-ignore
-            doc.lastAutoTable.finalY = 0;
             await addSectionToPDF(doc, 'cw-memory-usage', 'CloudWatch: Memory Usage');
 
+            if (cancelled) return;
             doc.save(`${system.name.replace(/\s+/g, '_')}_full_report.pdf`);
             
             setDownloading(null);
             setExportingSystemId(null);
         };
 
-        generatePdf();
+        void generatePdf();
+        return () => { cancelled = true; };
     }, [exportingSystemId, systems]);
 
-    const handleExportClick = (system: any) => {
+    const handleExportClick = (system: (typeof systems)[number]) => {
         setDownloading(system.id);
         setExportingSystemId(system.id);
     };
 
     const systemForExport = systems.find(s => s.id === exportingSystemId);
-    const metricsData = React.useMemo(() => {
-        const timestamps = Object.keys(data?.monitoring?.['server-info'] || {}).sort();
-        return timestamps.map((ts, idx) => ({
-            name: idx === timestamps.length - 1 ? 'Now' : `-${timestamps.length - 1 - idx}`,
-            cpu: data?.monitoring?.['server-info']?.[ts]?.cpu.usage.overall || 0,
-            memory: data?.monitoring?.['server-info']?.[ts] ? (data.monitoring['server-info'][ts].memory.physical.used / data.monitoring['server-info'][ts].memory.physical.total) * 100 : 0,
-        }));
-    }, [data]);
+    const metricsData = React.useMemo(() => [...history].reverse().map(sample => ({
+        name: new Date(sample.timestamp).toLocaleTimeString(),
+        cpu: sample.cpu.usage.overall,
+        memory: 100 * sample.memory.physical.used / sample.memory.physical.total,
+    })), [history]);
 
     return (
         <PageWrapper title="System Reports" sidebarCollapsed={sidebarCollapsed}>

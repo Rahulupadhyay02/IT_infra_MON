@@ -1,9 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useAuth } from '../../hooks/useAuth';
 import { useNavigate } from 'react-router-dom';
 import { auth } from '../../config/firebase';
-import { User } from 'firebase/auth';
 import PageWrapper from './PageWrapper';
-import { Camera, Upload } from 'lucide-react';
 import Player from 'lottie-react';
 import successAnimation from '../../assets/lottie/profile.json';
 
@@ -12,23 +10,8 @@ interface ProfilePageProps {
 }
 
 const ProfilePage: React.FC<ProfilePageProps> = ({ sidebarCollapsed }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [profileImage, setProfileImage] = useState<string | null>(null);
+  const { user } = useAuth();
   const navigate = useNavigate();
-
-  useEffect(() => {
-    const unsubscribe = auth.onAuthStateChanged((user) => {
-      if (user) {
-        setUser(user);
-        // Set a default profile image or get from user's photoURL
-        setProfileImage(user.photoURL || 'https://via.placeholder.com/800x1200');
-      } else {
-        navigate('/auth');
-      }
-    });
-
-    return () => unsubscribe();
-  }, [navigate]);
 
   const handleSignOut = async () => {
     try {
@@ -36,17 +19,6 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ sidebarCollapsed }) => {
       navigate('/auth');
     } catch (error) {
       console.error('Error signing out:', error);
-    }
-  };
-
-  const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setProfileImage(reader.result as string);
-      };
-      reader.readAsDataURL(file);
     }
   };
 
@@ -59,7 +31,7 @@ const ProfilePage: React.FC<ProfilePageProps> = ({ sidebarCollapsed }) => {
   }
 
   return (
-    <PageWrapper title="Admin Profile" sidebarCollapsed={sidebarCollapsed}>
+    <PageWrapper title="My Profile" sidebarCollapsed={sidebarCollapsed}>
       <div className="flex justify-center items-center min-h-[calc(100vh-12rem)]" style={{
 
       }}>
