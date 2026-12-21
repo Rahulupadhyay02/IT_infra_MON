@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ref, onValue, push, update, remove, off } from 'firebase/database';
+import { ref, onValue, push, update, remove } from 'firebase/database';
 import { database } from '../config/firebase';
 
 export interface AutomationTask {
@@ -14,7 +14,7 @@ export interface AutomationTask {
   result?: string;
   createdBy?: string;
   target?: string;
-  previousStatus?: string;
+  previousStatus?: string | null;
   // New fields for enhanced task details
   priority?: string;
   assignedTo?: string;
@@ -32,23 +32,20 @@ export function useAutomationTasks() {
     const tasksRef = ref(database, 'automationTasks');
     setLoading(true);
     const unsubscribe = onValue(tasksRef, (snapshot) => {
-      const value = snapshot.val();
+      const value: Record<string, Omit<AutomationTask, 'id'>> | null = snapshot.val();
       if (value) {
-        const arr: AutomationTask[] = Object.entries(value).map(([id, task]: [string, any]) => ({ id, ...task }));
+        const arr: AutomationTask[] = Object.entries(value).map(([id, task]) => ({ ...task, id }));
         setTasks(arr);
       } else {
         setTasks([]);
       }
       setLoading(false);
       setError(null);
-    }, (err) => {
+    }, () => {
       setError('Failed to fetch automation tasks');
       setLoading(false);
     });
-    return () => {
-      off(tasksRef);
-      unsubscribe();
-    };
+    return unsubscribe;
   }, []);
 
   // Add a new task

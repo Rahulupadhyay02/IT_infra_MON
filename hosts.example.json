@@ -1,0 +1,17 @@
+{
+  "hosts": [
+    {
+      "id": "windows-01",
+      "token_env": "MONITOR_AGENT_TOKEN",
+      "url": "http://127.0.0.1:5000/api/server-info",
+      "interval": 30
+    },
+    {
+      "id": "branch-02",
+      "token_env": "BRANCH_02_TOKEN",
+      "interval": 60
+    }
+  ],
+  "concurrency": 8,
+  "retention_days": 7
+}

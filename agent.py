@@ -1,25 +1,59 @@
-from flask import Flask, jsonify
-from flask_cors import CORS
+from flask import Flask, jsonify, request
+from agent_auth import agent_token
+import hmac
+import os
 import platform
 import psutil
 import datetime
 import socket
+import time
 import subprocess
-import wmi
+import re
 import json
 
 app = Flask(__name__)
-CORS(app)
 
-c = wmi.WMI()
-os_info = c.Win32_OperatingSystem()[0]
-bios_info = c.Win32_BIOS()[0]
-computer_system = c.Win32_ComputerSystem()[0]
 
 def get_system_info():
+    # Flask can dispatch requests on threads without a COM apartment.
+    import pythoncom
+    pythoncom.CoInitialize()
+    try:
+        return _read_system_info()
+    finally:
+        pythoncom.CoUninitialize()
+
+
+def _windows_inventory(client):
+    """Optional queries must not prevent basic host readings on restricted machines."""
+    result = {}
+    try:
+        rows = client.query("SELECT Name, DisplayName, ProcessId FROM Win32_Service WHERE State='Running'")
+        services = [{"name": row.Name, "displayName": row.DisplayName, "pid": row.ProcessId}
+                    for row in rows if row.Name]
+        result["services"] = {"total": len(services), "running": services}
+    except Exception:
+        app.logger.warning("Running services unavailable")
+    try:
+        adapters = client.query("SELECT DNSServerSearchOrder FROM Win32_NetworkAdapterConfiguration WHERE IPEnabled=True")
+        servers = dict.fromkeys(address for adapter in adapters
+                                for address in (adapter.DNSServerSearchOrder or []) if address)
+        result["dns"] = {"servers": list(servers), "source": "windows"}
+    except Exception:
+        app.logger.warning("DNS configuration unavailable")
+    return result
+
+
+def _read_system_info():
+    import wmi
+    c = wmi.WMI()
+    os_info = c.Win32_OperatingSystem()[0]
+    bios_info = c.Win32_BIOS()[0]
+    computer_system = c.Win32_ComputerSystem()[0]
     boot_time = datetime.datetime.fromtimestamp(psutil.boot_time())
     uptime = datetime.datetime.now() - boot_time
     return {
+        **_windows_inventory(c),
         "systemInfo": {
             "basics": {
                 "hostname": socket.gethostname(),
@@ -34,7 +68,7 @@ def get_system_info():
                 "hardware": {
                     "manufacturer": computer_system.Manufacturer,
                     "model": computer_system.Model,
-                    "serialNumber": bios_info.SerialNumber.strip(),
+                    "serialNumber": (bios_info.SerialNumber or "").strip(),
                     "biosVersion": bios_info.SMBIOSBIOSVersion
                 }
             }
@@ -43,7 +77,12 @@ def get_system_info():
 
 def get_cpu_info():
     freq = psutil.cpu_freq()
+    # Prime both non-blocking counters before the same one-second sample window.
+    psutil.cpu_times_percent()
+    psutil.cpu_percent(percpu=True)
+    overall = psutil.cpu_percent(interval=1)
     usage = psutil.cpu_times_percent()
+    logical_usage = psutil.cpu_percent(percpu=True)
     return {
         "cpu": {
             "hardware": {
@@ -55,16 +94,13 @@ def get_cpu_info():
                 "maxSpeed": round(freq.max, 2) if freq else None
             },
             "usage": {
-                "overall": psutil.cpu_percent(interval=1),
+                "overall": overall,
                 "user": usage.user,
                 "system": usage.system,
                 "idle": usage.idle,
                 "iowait": getattr(usage, 'iowait', 0),
-                "loadAverages": {
-                    "1min": 0,
-                    "5min": 0,
-                    "15min": 0
-                }
+                "loadAverages": {},
+                "sampleSeconds": 1
             },
             "temperature": {
                 "current": None,
@@ -74,7 +110,7 @@ def get_cpu_info():
             },
             "perCore": [
                 {"id": i, "usage": u, "temperature": None, "frequency": freq.current if freq else None}
-                for i, u in enumerate(psutil.cpu_percent(percpu=True))
+                for i, u in enumerate(logical_usage)
             ]
         }
     }
@@ -141,48 +177,72 @@ def get_disk_info():
             continue
     return {"storage": {"volumes": volumes, "raidArrays": []}}
 
-def get_network_info():
+def get_network_info(dns=None):
+    connections = psutil.net_connections()
     return {
         "network": {
             "interfaces": [],
             "connections": {
-                "total": len(psutil.net_connections()),
-                "established": len([c for c in psutil.net_connections() if c.status == 'ESTABLISHED']),
-                "listening": len([c for c in psutil.net_connections() if c.status == 'LISTEN']),
-                "timeWait": len([c for c in psutil.net_connections() if c.status == 'TIME_WAIT']),
-                "closeWait": len([c for c in psutil.net_connections() if c.status == 'CLOSE_WAIT'])
+                "total": len(connections),
+                "established": len([c for c in connections if c.status == 'ESTABLISHED']),
+                "listening": len([c for c in connections if c.status == 'LISTEN']),
+                "timeWait": len([c for c in connections if c.status == 'TIME_WAIT']),
+                "closeWait": len([c for c in connections if c.status == 'CLOSE_WAIT'])
             },
-            "dns": {
-                "servers": ["8.8.8.8", "8.8.4.4"],
-                "responseTime": 25,
-                "cacheSize": 1000
-            }
+            "dns": dns or {"servers": [], "source": "unavailable"}
         }
     }
 
 def get_process_info():
-    all_p = list(psutil.process_iter(['pid', 'name', 'username', 'cpu_percent', 'memory_percent', 'status', 'num_threads', 'create_time']))
-    top_cpu = sorted(all_p, key=lambda p: p.info['cpu_percent'], reverse=True)[:1]
-    top_mem = sorted(all_p, key=lambda p: p.info['memory_percent'], reverse=True)[:1]
+    fields = ["pid", "name", "username", "memory_percent", "status", "num_threads", "create_time"]
+    rows = []
+    counters = []
+    for process in psutil.process_iter(fields):
+        row = dict(process.info)
+        row["status"] = row.get("status") or "unknown"
+        rows.append(row)
+        if not row.get("pid") or not row.get("name"):
+            continue  # PID 0 is the Windows idle process.
+        try:
+            # Independent counters keep concurrent requests from resetting one another.
+            counter = psutil.Process(row["pid"])
+            if row.get("create_time") != counter.create_time():
+                continue
+            counter.cpu_percent()
+            counters.append((counter, row))
+        except psutil.Error:
+            continue
+    if counters:
+        time.sleep(0.2)
+    for counter, row in counters:
+        try:
+            if counter.is_running():
+                row["cpu_percent"] = counter.cpu_percent()
+        except psutil.Error:
+            continue
+
+    def top_process(metric):
+        candidates = (row for row in rows if row.get(metric) is not None and row.get("name")
+                      and row.get("pid") != 0)
+        return sorted(candidates, key=lambda info: info[metric], reverse=True)[:5]
+
     return {
         "processes": {
             "summary": {
-                "total": len(all_p),
-                "running": len([p for p in all_p if p.info['status'] == 'running']),
-                "sleeping": len([p for p in all_p if p.info['status'] == 'sleeping']),
-                "stopped": 0,
-                "zombie": 0
+                "total": len(rows),
+                **{state: sum(row["status"] == state for row in rows)
+                   for state in ("running", "sleeping", "stopped", "zombie")}
             },
             "topProcesses": {
-                "cpu": [p.info for p in top_cpu],
-                "memory": [p.info for p in top_mem]
+                "cpu": top_process("cpu_percent"),
+                "memory": top_process("memory_percent")
             }
         }
     }
 
 def get_firewall_status():
     try:
-        output = subprocess.check_output(['netsh', 'advfirewall', 'show', 'allprofiles'], text=True)
+        output = subprocess.check_output(['netsh', 'advfirewall', 'show', 'allprofiles'], text=True, timeout=15)
         status = {"domain": None, "private": None, "public": None}
         lines = output.splitlines()
         current = None
@@ -201,29 +261,35 @@ def get_firewall_status():
     except Exception as e:
         return {"firewall": {"error": str(e)}}
 
+def parse_backup_jobs(output):
+    """Parse English schtasks LIST output, including CRLF and times with colons."""
+    jobs = []
+    for block in re.split(r"\n[ \t]*\n", output.replace("\r\n", "\n")):
+        fields = {}
+        for line in block.splitlines():
+            key, sep, value = line.partition(":")
+            if sep:
+                fields[key.strip()] = value.strip()
+        name = fields.get("TaskName")
+        if name and "backup" in name.casefold():
+            jobs.append({
+                "taskName": name,
+                "lastRun": fields.get("Last Run Time", "Unknown"),
+                "nextRun": fields.get("Next Run Time", "Unknown"),
+                "status": fields.get("Last Result", "Unknown"),
+            })
+    return jobs
+
+
 def get_backup_jobs():
     try:
-        output = subprocess.check_output(['schtasks', '/query', '/fo', 'LIST', '/v'], text=True)
-        tasks = []
-        for block in output.split("
+        output = subprocess.check_output(
+            ["schtasks", "/query", "/fo", "LIST", "/v"], text=True, timeout=15
+        )
+        return {"backups": parse_backup_jobs(output)}
+    except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+        return {"backups": {"error": str(exc)}}
 
-"):
-            if "Backup" in block:
-                task = {}
-                for line in block.split("
-"):
-                    if ":" in line:
-                        key, value = line.split(":", 1)
-                        task[key.strip()] = value.strip()
-                tasks.append({
-                    "taskName": task.get("TaskName", "Unknown"),
-                    "lastRun": task.get("Last Run Time", "Unknown"),
-                    "nextRun": task.get("Next Run Time", "Unknown"),
-                    "status": task.get("Last Result", "Unknown")
-                })
-        return {"backups": tasks}
-    except Exception as e:
-        return {"backups": {"error": str(e)}}
 
 def get_smart_info():
     try:
@@ -231,7 +297,7 @@ def get_smart_info():
             "powershell", "-Command",
             "Get-PhysicalDisk | Select-Object DeviceId, FriendlyName, HealthStatus, OperationalStatus, MediaType, Size | ConvertTo-Json"
         ]
-        output = subprocess.check_output(command, text=True)
+        output = subprocess.check_output(command, text=True, timeout=15)
         disks = json.loads(output)
         if isinstance(disks, dict): disks = [disks]
         return {"smart": {"disks": disks}}
@@ -239,10 +305,13 @@ def get_smart_info():
         return {"smart": {"error": str(e)}}
 
 def get_mysql_metrics():
+    login_path = os.environ.get("MONITOR_MYSQL_LOGIN_PATH")
+    if not login_path:
+        return {"mysql": {"error": "MySQL monitoring is not configured"}}
     try:
         result = subprocess.check_output([
-            'mysql', '-u', 'root', '-pYourPassword', '-e', 'SHOW GLOBAL STATUS'
-        ], text=True)
+            "mysql", f"--login-path={login_path}", "-e", "SHOW GLOBAL STATUS"
+        ], text=True, timeout=15)
         lines = result.strip().splitlines()
         metrics = {}
         for line in lines[1:]:
@@ -255,19 +324,26 @@ def get_mysql_metrics():
                     except ValueError:
                         metrics[key] = val
         return {"mysql": metrics}
-    except Exception as e:
-        return {"mysql": {"error": str(e)}}
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return {"mysql": {"error": "MySQL status query failed"}}
 
 @app.route('/api/server-info')
 def server_info():
+    try:
+        expected = agent_token()
+    except ValueError:
+        return jsonify(error="Agent authentication is not configured"), 503
+    supplied = request.headers.get("Authorization", "")
+    if not hmac.compare_digest(supplied.encode(), f"Bearer {expected}".encode()):
+        return jsonify(error="Unauthorized"), 401, {"WWW-Authenticate": "Bearer"}
     data = {
-        "timestamp": datetime.datetime.utcnow().isoformat() + "Z"
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
     }
     data.update(get_system_info())
     data.update(get_cpu_info())
     data.update(get_memory_info())
     data.update(get_disk_info())
-    data.update(get_network_info())
+    data.update(get_network_info(data.pop("dns", None)))
     data.update(get_process_info())
     data.update(get_firewall_status())
     data.update(get_backup_jobs())
@@ -276,4 +352,5 @@ def server_info():
     return jsonify(data)
 
 if __name__ == '__main__':
-    app.run(host="0.0.0.0", port=5000)
+    agent_token()
+    app.run(host="127.0.0.1", port=5000)

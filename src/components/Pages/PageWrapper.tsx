@@ -7,20 +7,26 @@ interface PageWrapperProps {
   sidebarCollapsed?: boolean;
 }
 
-const PageWrapper: React.FC<PageWrapperProps> = ({ children, title, sidebarCollapsed }) => {
-  const bgMargin = sidebarCollapsed ? 'ml-20' : 'ml-64';
+export function PageBackground({ sidebarCollapsed }: { sidebarCollapsed?: boolean }) {
   return (
-    <div className="relative min-h-full">
-      {/* Background Image */}
-      <div 
-        className={`fixed inset-0 z-0 bg-cover bg-center bg-no-repeat ${bgMargin}`}
+    <>
+      <div
+        aria-hidden="true"
+        className={`fixed inset-0 z-0 bg-cover bg-center bg-no-repeat pointer-events-none ${sidebarCollapsed ? 'ml-20' : 'ml-64'}`}
         style={{
           backgroundImage: `url(${commonBg})`,
           filter: 'brightness(0.6) contrast(1.0)',
         }}
       />
-      {/* Optional: Add a subtle overlay for readability */}
-      <div className="absolute inset-0 z-0 bg-black bg-opacity-10 pointer-events-none" />
+      <div aria-hidden="true" className="absolute inset-0 z-0 bg-black bg-opacity-10 pointer-events-none" />
+    </>
+  );
+}
+
+const PageWrapper: React.FC<PageWrapperProps> = ({ children, title, sidebarCollapsed }) => {
+  return (
+    <div className="relative min-h-full">
+      <PageBackground sidebarCollapsed={sidebarCollapsed} />
       {/* Content Container */}
       <div className="relative z-10 p-6">
         {/* Page Title */}
@@ -38,4 +44,4 @@ const PageWrapper: React.FC<PageWrapperProps> = ({ children, title, sidebarColla
   );
 };
 
-export default PageWrapper; 
+export default PageWrapper;

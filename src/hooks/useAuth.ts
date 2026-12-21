@@ -1,46 +1,41 @@
-import { useState, useEffect } from 'react';
-import { 
-  signInWithEmailAndPassword,
-  onAuthStateChanged,
-  User,
-  signOut as firebaseSignOut
-} from 'firebase/auth';
+import { createContext, useContext, useEffect, useState } from 'react';
+import { onIdTokenChanged, type User } from 'firebase/auth';
 import { auth } from '../config/firebase';
+import { parseRole, type Role } from '../data/access';
 
-export const useAuth = () => {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+interface Session {
+  user: User | null;
+  role: Role;
+  loading: boolean;
+  error: boolean;
+}
 
+const initial: Session = { user: null, role: 'requester', loading: true, error: false };
+export const AuthContext = createContext<Session>(initial);
+export const useAuth = () => useContext(AuthContext);
+
+export function useSession() {
+  const [session, setSession] = useState(initial);
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setUser(user);
-      setLoading(false);
+    let generation = 0;
+    const unsubscribe = onIdTokenChanged(auth, async user => {
+      const current = ++generation;
+      if (!user) {
+        setSession({ ...initial, loading: false });
+        return;
+      }
+      // A slow token lookup must never restore an account after sign-out.
+      setSession(old => old.user?.uid === user.uid ? old : initial);
+      try {
+        const { claims } = await user.getIdTokenResult();
+        if (generation === current) {
+          setSession({ user, role: parseRole(claims.role), loading: false, error: false });
+        }
+      } catch {
+        if (generation === current) setSession({ ...initial, loading: false, error: true });
+      }
     });
-
-    return () => unsubscribe();
+    return () => { generation++; unsubscribe(); };
   }, []);
-
-  const signIn = async (email: string, password: string) => {
-    try {
-      setError(null);
-      const userCredential = await signInWithEmailAndPassword(auth, email, password);
-      setUser(userCredential.user);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to sign in');
-      throw err;
-    }
-  };
-
-  const signOut = async () => {
-    try {
-      await firebaseSignOut(auth);
-      setUser(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to sign out');
-      throw err;
-    }
-  };
-
-  return { user, loading, error, signIn, signOut };
-}; 
+  return session;
+}

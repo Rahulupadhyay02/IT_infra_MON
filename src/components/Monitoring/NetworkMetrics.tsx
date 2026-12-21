@@ -1,81 +1,54 @@
-import React from 'react';
-import { MonitoringData } from '../../types/monitoring';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, AreaChart, Area } from 'recharts';
+import type { ServerInfo } from '../../types/monitoring';
+import { count, socketSeries, remainingCount, dnsServers, utilization, type HealthPoint } from '../../monitoring/metrics';
+import { HistoryChart } from './HealthCharts';
 
-interface NetworkMetricsProps {
-  networkData: MonitoringData['monitoring']['server-info'][string]['network'];
-  instanceId: string;
+interface NetworkProps {
+  networkData?: ServerInfo['network'];
+  points?: HealthPoint[];
 }
 
-const NetworkMetrics: React.FC<NetworkMetricsProps> = ({ networkData, instanceId }) => {
-  const formatNumber = (num: number) => {
-    return num.toLocaleString();
+export default function NetworkMetrics({ networkData, points = [] }: NetworkProps) {
+  const sockets = networkData?.connections;
+  const states = {
+    established: count(sockets?.established),
+    listening: count(sockets?.listening),
+    timeWait: count(sockets?.timeWait),
+    closeWait: count(sockets?.closeWait),
   };
-
-  const connectionData = [
-    {
-      name: 'Connections',
-      Established: networkData.connections.established,
-      'Time Wait': networkData.connections.timeWait,
-      'Close Wait': networkData.connections.closeWait,
-      Listening: networkData.connections.listening,
-    },
-  ];
-
-  const COLORS = [
-    '#7F1DFF', // Established
-    '#FFB300', // Time Wait
-    '#00E6D8', // Close Wait
-    '#7C3AED', // Listening
-  ];
-
+  const values = { ...states, other: remainingCount(sockets?.total, Object.values(states)) };
+  const trend = socketSeries.some(({ key }) => points.filter(point => point[key] !== null).length >= 2);
   return (
-    <div className="bg-white rounded-lg shadow p-6 fade-in">
+    <div className="bg-white p-6">
       <h3 className="text-lg font-semibold text-slate-800 mb-4">Network Metrics</h3>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-        <div className="bg-gray-50 p-4 rounded-lg">
-          <p className="text-sm text-gray-600">Total Connections</p>
-          <p className="text-2xl font-bold text-blue-600">{networkData.connections.total}</p>
+      <dl className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+        <div className="bg-slate-50 p-4 rounded-lg">
+          <dt className="text-sm text-slate-600">Total sockets</dt>
+          <dd className="text-xl font-bold text-blue-600">{count(sockets?.total)?.toLocaleString() ?? '—'}</dd>
         </div>
-        <div className="bg-gray-50 p-4 rounded-lg">
-          <p className="text-sm text-gray-600">DNS Response Time</p>
-          <p className="text-2xl font-bold text-blue-600">{networkData.dns.responseTime}ms</p>
-        </div>
-        <div className="bg-gray-50 p-4 rounded-lg">
-          <p className="text-sm text-gray-600">DNS Servers</p>
-          <p className="text-2xl font-bold text-blue-600">{networkData.dns.servers.length}</p>
-        </div>
-      </div>
-      <div className="h-64">
-        <h4 className="text-sm font-semibold text-gray-600 mb-2">Connection States</h4>
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={connectionData} margin={{ top: 16, right: 24, left: 0, bottom: 0 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#E0E7FF" />
-            <XAxis dataKey="name" stroke="#64748B" />
-            <YAxis stroke="#64748B" />
-            <Tooltip formatter={(value: number) => formatNumber(value)} contentStyle={{ background: 'rgba(30,41,59,0.95)', color: '#fff', borderRadius: '0.75rem', border: '1px solid #7F1DFF', boxShadow: '0 4px 24px #7F1DFF22' }} labelStyle={{ color: '#7F1DFF' }} />
-            <Legend iconType="circle" wrapperStyle={{ color: '#64748B', fontWeight: 600 }} />
-            <Area type="monotone" dataKey="Established" stackId="a" stroke={COLORS[0]} fill={COLORS[0]} fillOpacity={0.7} />
-            <Area type="monotone" dataKey="Time Wait" stackId="a" stroke={COLORS[1]} fill={COLORS[1]} fillOpacity={0.7} />
-            <Area type="monotone" dataKey="Close Wait" stackId="a" stroke={COLORS[2]} fill={COLORS[2]} fillOpacity={0.7} />
-            <Area type="monotone" dataKey="Listening" stackId="a" stroke={COLORS[3]} fill={COLORS[3]} fillOpacity={0.7} />
-          </AreaChart>
-        </ResponsiveContainer>
-      </div>
-      {networkData.dns.servers.length > 0 && (
-        <div className="mt-6">
-          <h4 className="text-sm font-semibold text-gray-600 mb-2">DNS Servers</h4>
-          <div className="flex flex-wrap gap-2">
-            {networkData.dns.servers.map((server, index) => (
-              <span key={index} className="px-2 py-1 bg-gray-100 rounded text-sm text-gray-600">
-                {server}
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
+        {socketSeries.map(({ key, name, color }) => {
+          const share = utilization(values[key], sockets?.total);
+          return (
+            <div key={key} className="bg-slate-50 p-4 rounded-lg">
+              <dt className="text-sm text-slate-600">
+                <span className="inline-block rounded-full w-2 h-2 mr-2" style={{ backgroundColor: color }} />{name}
+              </dt>
+              <dd className="text-xl font-bold text-blue-600">{values[key]?.toLocaleString() ?? '—'}</dd>
+              {!trend && share !== null && (
+                <dd className="mt-2 h-2 rounded-full bg-slate-200 overflow-hidden" aria-hidden="true">
+                  <div className="h-full" style={{ width: `${share}%`, backgroundColor: color }} />
+                </dd>
+              )}
+            </div>
+          );
+        })}
+      </dl>
+      {trend && <div className="mt-5">
+        <h4 className="font-semibold text-slate-700 mb-2">Connection states over time</h4>
+        <HistoryChart points={points} />
+      </div>}
+      <p className="mt-4 text-sm text-slate-600 break-words">
+        <strong>Configured DNS servers</strong> · {dnsServers(networkData?.dns)}
+      </p>
     </div>
   );
-};
-
-export default NetworkMetrics; 
+}

@@ -1,17 +1,20 @@
 import React from 'react';
 import { useFirebaseData } from '../../hooks/useFirebaseData';
 import {
-  BarChart, Bar, AreaChart, Area, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Cell
+  BarChart, Bar, AreaChart, Area, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, Cell
 } from 'recharts';
 import { Activity, Clock, Filter } from 'lucide-react';
 import PageWrapper from './PageWrapper';
+
+const formatPercent = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}%` : '—';
 
 interface CloudWatchPageProps {
   sidebarCollapsed?: boolean;
 }
 
 const CloudWatchPage: React.FC<CloudWatchPageProps> = ({ sidebarCollapsed }) => {
-  const { data, loading, error } = useFirebaseData();
+  const { history, loading, error } = useFirebaseData();
 
   if (loading) {
     return (
@@ -31,15 +34,8 @@ const CloudWatchPage: React.FC<CloudWatchPageProps> = ({ sidebarCollapsed }) => 
     );
   }
 
-  // Get all timestamps and sort them
-  const timestamps = Object.keys(data?.monitoring?.['server-info'] || {}).sort();
-  
-  // Prepare data for charts
-  const metricsData = timestamps.map((timestamp, idx) => {
-    const serverInfo = data?.monitoring?.['server-info'][timestamp];
-    if (!serverInfo) return null;
-    // Most recent is 'Now', then -1, -2, ...
-    const indexLabel = idx === timestamps.length - 1 ? 'Now' : `-${timestamps.length - 1 - idx}`;
+  const metricsData = [...history].reverse().map(serverInfo => {
+    const indexLabel = new Date(serverInfo.timestamp).toLocaleTimeString();
     return {
       indexLabel,
       cpu: serverInfo.cpu.usage.overall,
@@ -48,7 +44,7 @@ const CloudWatchPage: React.FC<CloudWatchPageProps> = ({ sidebarCollapsed }) => 
       networkIn: serverInfo.network.connections.established || 0,
       networkOut: serverInfo.network.connections.timeWait || 0
     };
-  }).filter((data): data is NonNullable<typeof data> => data !== null);
+  });
 
   const AI_BAR_COLORS = ['#7F1DFF', '#00E6D8', '#FFB300', '#F43F5E', '#7C3AED', '#0891B2'];
   const AI_GRADIENTS = (
@@ -87,10 +83,10 @@ const CloudWatchPage: React.FC<CloudWatchPageProps> = ({ sidebarCollapsed }) => 
                 <CartesianGrid strokeDasharray="3 3" stroke="#E0E7FF" />
                 <XAxis dataKey="indexLabel" stroke="#64748B" />
                 <YAxis stroke="#64748B" />
-                <Tooltip contentStyle={{ background: 'rgba(30,41,59,0.95)', color: '#fff', borderRadius: '0.75rem', border: '1px solid #7F1DFF', boxShadow: '0 4px 24px #7F1DFF22' }} labelStyle={{ color: '#7F1DFF' }} />
+                <Tooltip formatter={formatPercent} contentStyle={{ background: 'rgba(30,41,59,0.95)', color: '#fff', borderRadius: '0.75rem', border: '1px solid #7F1DFF', boxShadow: '0 4px 24px #7F1DFF22' }} labelStyle={{ color: '#7F1DFF' }} />
                 <Legend iconType="circle" wrapperStyle={{ color: '#64748B', fontWeight: 600 }} />
-                <Bar dataKey="cpu" name="CPU Usage (%)" isAnimationActive={true} label={{ position: 'top', fill: '#7F1DFF', fontWeight: 700, fontSize: 12, formatter: (v: number) => `${v}%` }}>
-                  {metricsData.map((entry, index) => (
+                <Bar dataKey="cpu" name="CPU Usage (%)" isAnimationActive={true} label={{ position: 'top', fill: '#7F1DFF', fontWeight: 700, fontSize: 12, formatter: formatPercent }}>
+                  {metricsData.map((_, index) => (
                     <Cell key={`cell-cpu-${index}`} fill={AI_BAR_COLORS[index % AI_BAR_COLORS.length]} filter="url(#cpuShadow)" />
                   ))}
                 </Bar>
@@ -105,12 +101,12 @@ const CloudWatchPage: React.FC<CloudWatchPageProps> = ({ sidebarCollapsed }) => 
           <h2 className="text-lg font-semibold text-slate-800 mb-4">Memory Usage</h2>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={metricsData} margin={{ top: 16, right: 24, left: 0, bottom: 0 }}>
+              <AreaChart data={metricsData} margin={{ top: 24, right: 32, left: 0, bottom: 0 }}>
                 {AI_GRADIENTS}
                 <CartesianGrid strokeDasharray="3 3" stroke="#E0E7FF" />
                 <XAxis dataKey="indexLabel" stroke="#64748B" />
                 <YAxis stroke="#64748B" />
-                <Tooltip contentStyle={{ background: 'rgba(30,41,59,0.95)', color: '#fff', borderRadius: '0.75rem', border: '1px solid #00E6D8', boxShadow: '0 4px 24px #00E6D822' }} labelStyle={{ color: '#00E6D8' }} />
+                <Tooltip formatter={formatPercent} contentStyle={{ background: 'rgba(30,41,59,0.95)', color: '#fff', borderRadius: '0.75rem', border: '1px solid #00E6D8', boxShadow: '0 4px 24px #00E6D822' }} labelStyle={{ color: '#00E6D8' }} />
                 <Legend iconType="circle" wrapperStyle={{ color: '#64748B', fontWeight: 600 }} />
                 <Area 
                   type="monotone" 
@@ -121,7 +117,7 @@ const CloudWatchPage: React.FC<CloudWatchPageProps> = ({ sidebarCollapsed }) => 
                   name="Memory Usage (%)"
                   dot={{ r: 4, fill: '#00E6D8', stroke: '#fff', strokeWidth: 2, filter: 'drop-shadow(0 0 6px #00E6D888)' }}
                   isAnimationActive={true}
-                  label={{ position: 'top', fill: '#00E6D8', fontWeight: 700, fontSize: 12, formatter: (v: number) => `${v}%` }}
+                  label={{ position: 'top', offset: 8, fill: '#0F766E', fontWeight: 700, fontSize: 12, formatter: formatPercent }}
                 />
               </AreaChart>
             </ResponsiveContainer>
@@ -133,12 +129,12 @@ const CloudWatchPage: React.FC<CloudWatchPageProps> = ({ sidebarCollapsed }) => 
           <h2 className="text-lg font-semibold text-slate-800 mb-4">Disk Usage</h2>
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={metricsData} margin={{ top: 16, right: 24, left: 0, bottom: 0 }}>
+              <AreaChart data={metricsData} margin={{ top: 24, right: 32, left: 0, bottom: 0 }}>
                 {AI_GRADIENTS}
                 <CartesianGrid strokeDasharray="3 3" stroke="#E0E7FF" />
                 <XAxis dataKey="indexLabel" stroke="#64748B" />
                 <YAxis stroke="#64748B" />
-                <Tooltip contentStyle={{ background: 'rgba(30,41,59,0.95)', color: '#fff', borderRadius: '0.75rem', border: '1px solid #FFB300', boxShadow: '0 4px 24px #FFB30022' }} labelStyle={{ color: '#FFB300' }} />
+                <Tooltip formatter={formatPercent} contentStyle={{ background: 'rgba(30,41,59,0.95)', color: '#fff', borderRadius: '0.75rem', border: '1px solid #FFB300', boxShadow: '0 4px 24px #FFB30022' }} labelStyle={{ color: '#FFB300' }} />
                 <Legend iconType="circle" wrapperStyle={{ color: '#64748B', fontWeight: 600 }} />
                 <Area 
                   type="monotone" 
@@ -149,7 +145,7 @@ const CloudWatchPage: React.FC<CloudWatchPageProps> = ({ sidebarCollapsed }) => 
                   name="Disk Usage (%)"
                   dot={{ r: 4, fill: '#FFB300', stroke: '#fff', strokeWidth: 2, filter: 'drop-shadow(0 0 6px #FFB30088)' }}
                   isAnimationActive={true}
-                  label={{ position: 'top', fill: '#FFB300', fontWeight: 700, fontSize: 12, formatter: (v: number) => `${v}%` }}
+                  label={{ position: 'top', fill: '#FFB300', fontWeight: 700, fontSize: 12, formatter: formatPercent }}
                 />
               </AreaChart>
             </ResponsiveContainer>
@@ -208,13 +204,13 @@ const CloudWatchPage: React.FC<CloudWatchPageProps> = ({ sidebarCollapsed }) => 
                     {metric.indexLabel}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800">
-                    {metric.cpu.toFixed(1)}%
+                    {formatPercent(metric.cpu)}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800">
-                    {metric.memory.toFixed(1)}%
+                    {formatPercent(metric.memory)}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800">
-                    {metric.diskUsage.toFixed(1)}%
+                    {formatPercent(metric.diskUsage)}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-slate-800">
                     {metric.networkIn}

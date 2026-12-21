@@ -60,33 +60,6 @@ const SystemChart: React.FC<SystemChartProps> = ({ data }) => {
   const minVals = metrics.map(m => Math.min(...data.map(d => d[m])));
   // Tooltip state
   const [tooltip, setTooltip] = useState<{x: number, y: number, value: number, metric: string, time: string} | null>(null);
-  // Animation: store previous colors
-  const [cellColors, setCellColors] = React.useState<string[][]>([]);
-  React.useEffect(() => {
-    // Animate color transitions
-    const newColors = data.map((d, i) => metrics.map((metric, j) => getHeatColor(d[metric])));
-    if (cellColors.length === 0) {
-      setCellColors(newColors);
-      return;
-    }
-    // Animate towards newColors
-    let frame = 0;
-    const frames = 10;
-    const animate = () => {
-      frame++;
-      setCellColors(prev => prev.map((row, i) => row.map((col, j) => {
-        const from = col;
-        const to = newColors[i][j];
-        if (from === to) return from;
-        // Interpolate color
-        return interpolateColor(from, to, frame / frames);
-      })));
-      if (frame < frames) requestAnimationFrame(animate);
-    };
-    animate();
-    // eslint-disable-next-line
-  }, [data]);
-
   // Layout constants
   const cellWidth = 56;
   const cellHeight = 48;
@@ -115,14 +88,14 @@ const SystemChart: React.FC<SystemChartProps> = ({ data }) => {
           ))}
           {/* Time labels (top, centered) */}
           {data.map((d, i) => (
-            <text key={d.time} x={leftPad + i * (cellWidth + colGap) + cellWidth / 2} y={topPad - 12} fontSize={15} fill="#64748B" textAnchor="middle">{d.time}</text>
+            <text key={d.time + i} x={leftPad + i * (cellWidth + colGap) + cellWidth / 2} y={topPad - 12} fontSize={15} fill="#64748B" textAnchor="middle">{d.time}</text>
           ))}
           {/* Heatmap cells */}
           {data.map((d, i) => metrics.map((metric, j) => {
             const val = d[metric];
             const isMax = val === maxVals[j];
             const isMin = val === minVals[j];
-            const color = cellColors[i]?.[j] || getHeatColor(val);
+            const color = getHeatColor(val);
             return (
               <g key={metric + i}>
                 <rect
@@ -132,8 +105,8 @@ const SystemChart: React.FC<SystemChartProps> = ({ data }) => {
                   height={cellHeight}
                   rx={12}
                   fill={color}
-                  style={{ filter: 'drop-shadow(0 2px 8px #0001)', cursor: 'pointer', stroke: isMax ? '#00FF6A' : isMin ? '#7F1DFF' : 'none', strokeWidth: isMax || isMin ? 2 : 0 }}
-                  onMouseMove={e => setTooltip({ x: leftPad + i * (cellWidth + colGap) + cellWidth / 2, y: topPad + j * (cellHeight + rowGap) + cellHeight / 2, value: val, metric: metricLabels[j], time: d.time })}
+                  style={{ transition: 'fill 160ms ease', filter: 'drop-shadow(0 2px 8px #0001)', cursor: 'pointer', stroke: isMax ? '#00FF6A' : isMin ? '#7F1DFF' : 'none', strokeWidth: isMax || isMin ? 2 : 0 }}
+                  onMouseMove={() => setTooltip({ x: leftPad + i * (cellWidth + colGap) + cellWidth / 2, y: topPad + j * (cellHeight + rowGap) + cellHeight / 2, value: val, metric: metricLabels[j], time: d.time })}
                   onMouseLeave={() => setTooltip(null)}
                 />
                 {/* Value label */}

@@ -1,95 +1,17 @@
 import React from 'react';
 import { AlertTriangle, Bell, CheckCircle, XCircle } from 'lucide-react';
+import { useFleet, useNotifications } from '../../hooks/useFleet';
 import PageWrapper from './PageWrapper';
 import { useFirebaseData } from '../../hooks/useFirebaseData';
-
-interface Alert {
-  id: string;
-  type: 'critical' | 'warning' | 'info' | 'success';
-  title: string;
-  message: string;
-  timestamp: string;
-  status: 'active' | 'resolved';
-}
-
-interface Notification {
-  id: string;
-  type: 'error' | 'info';
-  title: string;
-  message: string;
-  timestamp: string;
-}
-
-const extractAlertsNotifications = (latestData: any) => {
-  const alerts: Alert[] = [];
-  const notifications: Notification[] = [];
-  const timestamp = latestData?.timestamp || new Date().toISOString();
-  let alertId = 1;
-  let notificationId = 1;
-
-  // High CPU Usage
-  const cpuUsage = latestData?.cpu?.usage?.overall;
-  if (cpuUsage !== undefined && cpuUsage > 90) {
-    alerts.push({
-      id: String(alertId++),
-      type: 'critical',
-      title: 'High CPU Usage',
-      message: `CPU usage is ${cpuUsage}%.`,
-      timestamp,
-      status: 'active',
-    });
-  }
-
-  // Low Available Memory
-  const memAvailable = latestData?.memory?.physical?.available;
-  if (memAvailable !== undefined && memAvailable < 2000) {
-    alerts.push({
-      id: String(alertId++),
-      type: 'warning',
-      title: 'Low Available Memory',
-      message: `Available memory is ${memAvailable} MB.`,
-      timestamp,
-      status: 'active',
-    });
-  }
-
-  // Backup Error
-  const backupError = latestData?.backups?.error;
-  if (backupError) {
-    notifications.push({
-      id: String(notificationId++),
-      type: 'error',
-      title: 'Backup Error',
-      message: backupError,
-      timestamp,
-    });
-  }
-
-  // Disk Almost Full
-  const volumes = latestData?.storage?.volumes || [];
-  for (const vol of volumes) {
-    const percent = vol?.size?.percentage;
-    const device = vol?.device;
-    if (percent !== undefined && percent > 90) {
-      alerts.push({
-        id: String(alertId++),
-        type: 'warning',
-        title: 'Disk Almost Full',
-        message: `Disk ${device} is ${percent}% full.`,
-        timestamp,
-        status: 'active',
-      });
-    }
-  }
-
-  return { alerts, notifications };
-};
+import { extractAlertsNotifications, type Alert, type Notification } from '../../monitoring/alerts';
 
 interface AlertsPageProps {
   sidebarCollapsed?: boolean;
 }
 
 const AlertsPage: React.FC<AlertsPageProps> = ({ sidebarCollapsed }) => {
+  const { api, host, error: unavailable } = useFleet();
+  const events = useNotifications();
   const { data, loading, error } = useFirebaseData();
 
   let alerts: Alert[] = [];
@@ -100,6 +22,13 @@ const AlertsPage: React.FC<AlertsPageProps> = ({ sidebarCollapsed }) => {
     const latestData = data.monitoring['server-info'][timestamps[0]];
     const extracted = extractAlertsNotifications(latestData);
     alerts = extracted.alerts;
+    if (!unavailable && host?.stale && host.last_sample) {
+      alerts.unshift({
+        id: 'offline', type: 'critical', status: 'active', title: host.id + ' is offline',
+        message: 'No sample in three reporting intervals. The other alerts reflect the last reading.',
+        timestamp: new Date(Date.parse(host.last_sample) + host.interval * 3000).toISOString(),
+      });
+    }
     notifications = extracted.notifications;
   }
 
@@ -139,14 +68,20 @@ const AlertsPage: React.FC<AlertsPageProps> = ({ sidebarCollapsed }) => {
 
   return (
     <PageWrapper title="Alerts & Notifications" sidebarCollapsed={sidebarCollapsed}>
-      <div className="flex justify-end gap-4 mb-6">
-        <button className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-all shadow-sm">
-          Mark All as Read
-        </button>
-        <button className="px-4 py-2 bg-yellow-600 text-white rounded-lg hover:bg-yellow-700 transition-all shadow-sm">
-          Configure Alerts
-        </button>
-      </div>
+      {api && <section className="rounded-xl bg-slate-50 p-5">
+        <h2 className="text-lg font-semibold">Alert history · {host?.id}</h2>
+        <p className="text-sm text-slate-600 mb-3">Last 50 changes. Local events are stored without sending a webhook.</p>
+        {events?.error && <p role="alert">{events.error}</p>}
+        {!events ? <p>Loading events…</p> : !events.rows.length && !events.error && <p>No alert changes recorded.</p>}
+        {events?.rows.map(event => (
+          <div key={event.id} className="border-t border-slate-200 py-3 flex flex-wrap items-center gap-3 text-sm">
+            <strong>{({ cpu: 'High CPU', memory: 'Low memory', disk: 'Disk almost full', offline: 'Server offline' })[event.rule]}</strong>
+            <span className={event.transition === 'opened' ? 'text-red-700' : 'text-emerald-700'}>{event.transition}</span>
+            <time className="text-slate-600">{new Date(event.occurred).toLocaleString()}</time>
+            <span className="ml-auto capitalize">{event.delivery}</span>
+          </div>
+        ))}
+      </section>}
 
       <div className="bg-white/30 backdrop-blur-sm rounded-lg shadow-lg border border-gray-200/20 mb-8">
         <div className="p-6 border-b border-gray-200/30">
@@ -182,16 +117,6 @@ const AlertsPage: React.FC<AlertsPageProps> = ({ sidebarCollapsed }) => {
                     <span className="text-xs text-slate-500 font-medium">
                       {new Date(alert.timestamp).toLocaleTimeString()}
                     </span>
-                  </div>
-                  <div className="mt-2 flex gap-2">
-                    <button className="text-sm text-blue-600 hover:text-blue-800 font-medium">
-                      View Details
-                    </button>
-                    {alert.status === 'active' && (
-                      <button className="text-sm text-green-600 hover:text-green-800 font-medium">
-                        Mark as Resolved
-                      </button>
-                    )}
                   </div>
                 </div>
               </div>

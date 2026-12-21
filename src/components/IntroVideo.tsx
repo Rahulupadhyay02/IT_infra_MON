@@ -1,67 +1,33 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ref, set, get } from 'firebase/database';
-import { database } from '../config/firebase';
-import { auth } from '../config/firebase';
-import { onAuthStateChanged } from 'firebase/auth';
+import { useAuth } from '../hooks/useAuth';
+import { homeFor } from '../data/access';
 import { Volume2, VolumeX } from 'lucide-react';
 import introVideo from '../assets/videos/intro.mp4';
 
 const IntroVideo: React.FC = () => {
   const navigate = useNavigate();
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [hasVisited, setHasVisited] = useState<boolean | null>(null);
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+  const { user, role, loading } = useAuth();
   const [isMuted, setIsMuted] = useState(true);
 
   useEffect(() => {
-    // First check authentication status
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setIsAuthenticated(!!user);
-      
-      if (user) {
-        // User is authenticated, go to dashboard
-        navigate('/dashboard');
-        return;
-      }
-      
-      // User is not authenticated, check visit status
-      checkVisitStatus();
-    });
-
-    return () => unsubscribe();
-  }, [navigate]);
-
-  const checkVisitStatus = async () => {
+    if (loading) return;
+    if (user) {
+      navigate(homeFor(role), { replace: true });
+      return;
+    }
     try {
-      const visitRef = ref(database, 'userVisits/hasVisited');
-      const snapshot = await get(visitRef);
-      
-      if (snapshot.exists()) {
-        // User has visited before, redirect to auth
-        navigate('/auth');
-      } else {
-        // First visit, show video
-        setHasVisited(false);
-      }
-    } catch (error) {
-      console.error('Error checking visit status:', error);
-      // If there's an error, show video anyway
-      setHasVisited(false);
-    }
-  };
+      if (localStorage.getItem('introSeen')) navigate('/auth', { replace: true });
+    } catch { /* Browser storage may be disabled. */ }
+  }, [loading, navigate, role, user]);
 
-  const handleVideoEnd = async () => {
-    await markAsVisited();
-    navigate('/auth');
-  };
-
-  const handleSkip = async () => {
-    if (videoRef.current) {
-      videoRef.current.pause();
-    }
-    await markAsVisited();
-    navigate('/auth');
+  const handleSkip = () => {
+    videoRef.current?.pause();
+    try {
+      localStorage.setItem('introSeen', 'true');
+    } catch { /* Skipping still works without storage. */ }
+    navigate('/auth', { replace: true });
   };
 
   const handleToggleMute = () => {
@@ -71,33 +37,7 @@ const IntroVideo: React.FC = () => {
     }
   };
 
-  const markAsVisited = async () => {
-    try {
-      const visitRef = ref(database, 'userVisits/hasVisited');
-      await set(visitRef, true);
-    } catch (error) {
-      console.error('Error marking as visited:', error);
-    }
-  };
-
-  // Show loading while checking auth/visit status
-  if (isAuthenticated === null || hasVisited === null) {
-    return (
-      <div className="fixed inset-0 bg-black flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-white"></div>
-      </div>
-    );
-  }
-
-  // Don't show video if user is authenticated
-  if (isAuthenticated) {
-    return null;
-  }
-
-  // Don't show video if user has visited before
-  if (hasVisited) {
-    return null;
-  }
+  if (loading || user) return null;
 
   return (
     <div className="fixed inset-0 bg-black z-50">
@@ -106,13 +46,13 @@ const IntroVideo: React.FC = () => {
         className="w-full h-full object-cover"
         autoPlay
         muted
-        onEnded={handleVideoEnd}
+        onEnded={handleSkip}
         playsInline
       >
         <source src={introVideo} type="video/mp4" />
         Your browser does not support the video tag.
       </video>
-      
+
       <div className="absolute bottom-8 right-8 flex gap-3">
         <button
           onClick={handleToggleMute}
@@ -131,4 +71,4 @@ const IntroVideo: React.FC = () => {
   );
 };
 
-export default IntroVideo; 
+export default IntroVideo;

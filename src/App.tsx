@@ -1,19 +1,17 @@
 import React, { Suspense, lazy, useState } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import TopHeader from './components/Header/TopHeader';
-import MainHeader from './components/Header/MainHeader';
-import NavigationTabs from './components/Navigation/NavigationTabs';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import MonitorHeader from './components/Header/MonitorHeader';
+import { FleetContext, useFleetState } from './hooks/useFleet';
 import Sidebar from './components/Sidebar/Sidebar';
-import AuthPage from './components/Pages/AuthPage';
-import { useFirebaseData } from './hooks/useFirebaseData';
-import { auth } from './config/firebase';
-import SecurityDiagnosticsPage from './components/Pages/SecurityDiagnosticsPage';
+import { AuthContext, useAuth, useSession } from './hooks/useAuth';
+import { canMonitor, canVisit, homeFor, isMonitoringPage } from './data/access';
 import IntroVideo from './components/IntroVideo';
-import LoginPage from './components/Pages/LoginPage';
-import TicketPage from './components/Pages/TicketPage';
-import IT_TicketPage from './components/Pages/IT_TicketPage';
 
 // Lazy load pages
+const TicketPage = lazy(() => import('./components/Pages/TicketPage'));
+const IT_TicketPage = lazy(() => import('./components/Pages/IT_TicketPage'));
+const SecurityDiagnosticsPage = lazy(() => import('./components/Pages/SecurityDiagnosticsPage'));
+const AuthPage = lazy(() => import('./components/Pages/AuthPage'));
 const OverviewPage = lazy(() => import('./components/Pages/OverviewPage'));
 const SystemHealthPage = lazy(() => import('./components/Pages/SystemHealthPage'));
 const PatchManagementPage = lazy(() => import('./components/Pages/PatchManagementPage'));
@@ -39,61 +37,56 @@ const LoadingSpinner = () => (
 );
 
 const DashboardLayout = ({ children }: { children: React.ReactNode }) => {
-  const { data, loading, error } = useFirebaseData();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
-  if (loading) {
-    return <LoadingSpinner />;
-  }
-
+  const [drawer, setDrawer] = useState(false);
+  const { user, role } = useAuth();
+  const path = useLocation().pathname.toLowerCase().replace(/\/+$/, '');
+  const monitoring = canMonitor(role) && isMonitoringPage(path);
+  const fleet = useFleetState(user!.uid, monitoring);
+  const overview = path === '/dashboard';
   return (
-    <div className="min-h-screen flex flex-col bg-gray-50">
-      <div className="fixed top-0 left-0 right-0 z-50 bg-white">
-        <TopHeader />
-        <MainHeader />
-        <NavigationTabs />
-      </div>
-      <div className="flex flex-1 pt-[160px] min-h-0">
-        <aside className="fixed left-0 top-[160px] bottom-0 z-40 h-[calc(100vh-160px)] w-64">
-          <Sidebar collapsed={sidebarCollapsed} setCollapsed={setSidebarCollapsed} />
+    <FleetContext.Provider value={fleet}>
+      <div className="monitor-shell" data-collapsed={sidebarCollapsed} data-drawer={drawer}
+        onKeyDown={event => { if (event.key === 'Escape') setDrawer(false); }}>
+        {drawer && <button aria-label="Close navigation" className="drawer-shade" onClick={() => setDrawer(false)} />}
+        <aside className="monitor-nav">
+          <Sidebar collapsed={sidebarCollapsed} setCollapsed={setSidebarCollapsed} onNavigate={() => setDrawer(false)} />
         </aside>
-        <div className={`flex-1 flex flex-col transition-all duration-300 ${sidebarCollapsed ? 'ml-20' : 'ml-64'} min-h-0`}>
-          <main className="flex-1 p-6 overflow-auto relative">
-            <Suspense fallback={<LoadingSpinner />}>
-              {React.isValidElement(children) ? React.cloneElement(children, { sidebarCollapsed }) : children}
-            </Suspense>
-          </main>
-        </div>
+        <MonitorHeader open={() => setDrawer(true)} monitoring={monitoring} />
+        <main className={overview ? 'overview-main' : 'detail-main'}>
+          {!overview && monitoring && (fleet.error || fleet.sampleError) &&
+            <p className="fleet-warning" role="alert">{fleet.error || fleet.sampleError}</p>}
+          <Suspense fallback={<LoadingSpinner />}>
+            {React.isValidElement<{ sidebarCollapsed?: boolean }>(children)
+              ? React.cloneElement(children, { sidebarCollapsed }) : children}
+          </Suspense>
+        </main>
       </div>
-    </div>
+    </FleetContext.Provider>
   );
 };
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
-  const [isAuthenticated, setIsAuthenticated] = React.useState<boolean | null>(null);
-
-  React.useEffect(() => {
-    const unsubscribe = auth.onAuthStateChanged((user) => {
-      setIsAuthenticated(!!user);
-    });
-
-    return () => unsubscribe();
-  }, []);
-
-  if (isAuthenticated === null) {
-    return <LoadingSpinner />;
+  const { user, role, loading, error } = useAuth();
+  const { pathname } = useLocation();
+  if (loading) return <LoadingSpinner />;
+  if (error) return <p role="alert">Unable to verify your session. Please reload or sign in again.</p>;
+  if (!user) return <Navigate to="/auth" replace />;
+  if (!canVisit(role, pathname.toLowerCase().replace(/\/+$/, ''))) {
+    return <Navigate to={homeFor(role)} replace />;
   }
-
-  return isAuthenticated ? children : <Navigate to="/auth" replace />;
+  return <React.Fragment key={user.uid + ':' + role}>{children}</React.Fragment>;
 };
 
 function App() {
+  const session = useSession();
   return (
-
+    <AuthContext.Provider value={session}>
     <Router>
       <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/auth" element={<AuthPage />} />
+        <Route path="/login" element={<Navigate to="/auth" replace />} />
+        <Route path="/auth" element={<Suspense fallback={<LoadingSpinner />}><AuthPage /></Suspense>} />
         <Route path="/dashboard" element={
           <ProtectedRoute>
             <DashboardLayout>
@@ -216,7 +209,7 @@ function App() {
         } />
       </Routes>
     </Router>
-
+    </AuthContext.Provider>
   );
 }
 

@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../hooks/useAuth';
+import { homeFor } from '../../data/access';
+import { Navigate } from 'react-router-dom';
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword } from 'firebase/auth';
 import { auth } from '../../config/firebase';
 import logo from '../../assets/images/logo.png';
@@ -13,7 +15,9 @@ const AuthPage = () => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const navigate = useNavigate();
+  const session = useAuth();
+
+  if (session.user) return <Navigate to={homeFor(session.role)} replace />;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -26,9 +30,8 @@ const AuthPage = () => {
       } else {
         await signInWithEmailAndPassword(auth, email, password);
       }
-      navigate('/');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed');
+    } catch {
+      setError(isSignUp ? 'Could not create an account. Check your details and try again.' : 'Sign-in failed. Check your email and password.');
     } finally {
       setLoading(false);
     }
@@ -94,7 +97,7 @@ const AuthPage = () => {
                   id="password"
                   name="password"
                   type="password"
-                  autoComplete="current-password"
+                  autoComplete={isSignUp ? 'new-password' : 'current-password'}
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

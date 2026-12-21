@@ -1,0 +1,70 @@
+name: infra-monitor
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: monitoring
+      MONITOR_DB_PASSWORD: ${MONITOR_DB_PASSWORD:?Set a separate random alphanumeric MONITOR_DB_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a random alphanumeric POSTGRES_PASSWORD}
+    volumes:
+      - ./scripts/init-monitor.sh:/docker-entrypoint-initdb.d/10-monitor.sh:ro
+      - monitor-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "monitor", "-d", "monitoring"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  api:
+    build:
+      context: .
+      target: api
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp"]
+    env_file: ["${MONITOR_RUNTIME_ENV:-./runtime.env}"]
+    environment:
+      MONITOR_DATABASE_URL: postgresql://monitor:${MONITOR_DB_PASSWORD:?Set MONITOR_DB_PASSWORD}@postgres:5432/monitoring
+      MONITOR_REDIS_URL: redis://redis:6379/0
+      MONITOR_HOSTS: /app/hosts.json
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?Set FIREBASE_PROJECT_ID}
+    volumes:
+      - type: bind
+        source: ${MONITOR_REGISTRY:-./hosts.json}
+        target: /app/hosts.json
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz',timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 8
+  web:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MONITOR_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  monitor-data:

@@ -1,17 +1,7 @@
 import React, { useState } from 'react';
-import { useAutomationTasks } from '../../hooks/useAutomationTasks';
+import { useAutomationTasks, type AutomationTask } from '../../hooks/useAutomationTasks';
 import { 
-  Calendar,
-  Clock,
-  Play,
-  Pause,
-  RotateCw,
-  CheckCircle,
-  XCircle,
-  AlertCircle,
-  Plus,
-  Trash2,
-  Pencil
+  Calendar, Play, RotateCw, CheckCircle, XCircle, Trash2
 } from 'lucide-react';
 import PageWrapper from './PageWrapper';
 
@@ -19,14 +9,12 @@ interface ScheduledJobsPageProps {
   sidebarCollapsed?: boolean;
 }
 const ScheduledJobsPage: React.FC<ScheduledJobsPageProps> = ({ sidebarCollapsed }) => {
-  const { tasks: jobs, loading, error } = useAutomationTasks();
+  const { tasks: jobs, loading, error, updateTask } = useAutomationTasks();
   const [selectedFilter, setSelectedFilter] = useState<'all' | 'active' | 'completed' | 'failed'>('all');
   const [solvingJobId, setSolvingJobId] = useState<string | null>(null);
   const [solveComment, setSolveComment] = useState('');
   const [editingCommentJobId, setEditingCommentJobId] = useState<string | null>(null);
   const [editComment, setEditComment] = useState('');
-  const [editingJobId, setEditingJobId] = useState<string | null>(null);
-  const { updateTask } = useAutomationTasks();
 
   const handleSolve = (jobId: string) => {
     setSolvingJobId(jobId);
@@ -42,7 +30,7 @@ const ScheduledJobsPage: React.FC<ScheduledJobsPageProps> = ({ sidebarCollapsed 
     setSolveComment('');
   };
 
-  const handleEditComment = (job: any) => {
+  const handleEditComment = (job: AutomationTask) => {
     setEditingCommentJobId(job.id);
     setEditComment(job.result || '');
   };
@@ -55,15 +43,6 @@ const ScheduledJobsPage: React.FC<ScheduledJobsPageProps> = ({ sidebarCollapsed 
     }
     setEditingCommentJobId(null);
     setEditComment('');
-  };
-
-  const handleDeleteComment = async (jobId: string) => {
-    await updateTask(jobId, { result: '' });
-  };
-
-  const handleEditJob = (job: any) => {
-    setEditingCommentJobId(job.id);
-    setEditComment(job.result || '');
   };
 
   // Replace schedule display with a helper function for friendly labels

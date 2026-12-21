@@ -1,30 +1,33 @@
 import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { 
-  Home, Heart, AlertTriangle, Server, BarChart3, 
+  LayoutDashboard, Heart, AlertTriangle, Server, BarChart3,
   Scale, Ticket, Package, Shield, Zap, Clock, 
   ChevronLeft, ChevronRight, FileText 
 } from 'lucide-react';
+import logo from '../../assets/images/logo.png';
+import { canVisit } from '../../data/access';
 import { useAuth } from '../../hooks/useAuth';
 
 interface SidebarProps {
+  onNavigate?: () => void;
   collapsed: boolean;
   setCollapsed: (collapsed: boolean) => void;
 }
 
-const Sidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed }) => {
+const Sidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed, onNavigate }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const currentPath = location.pathname;
-  const { user } = useAuth();
+  const { role } = useAuth();
 
   const menuSections = [
     {
-      title: 'Dashboard',
+      title: 'Monitoring',
       items: [
-        { id: '/', icon: Home, label: 'Home Dashboard' },
+        { id: '/dashboard', icon: LayoutDashboard, label: 'Overview' },
         { id: '/system-health', icon: Heart, label: 'System Health' },
-        { id: '/alerts', icon: AlertTriangle, label: 'Alerts & Notifications' },
+        { id: '/alerts', icon: AlertTriangle, label: 'Alerts' },
       ]
     },
     {
@@ -36,9 +39,10 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed }) => {
       ]
     },
     {
-      title: 'IT Service Management',
+      title: 'Service management',
       items: [
-        { id: '/tickets', icon: Ticket, label: 'Tickets' },
+        { id: '/tickets', icon: Ticket, label: 'My Tickets' },
+        { id: '/it-tickets', icon: Ticket, label: 'Helpdesk' },
         { id: '/asset-inventory', icon: Package, label: 'Asset Inventory' },
         { id: '/patch-management', icon: Shield, label: 'Patch Management' },
       ]
@@ -56,66 +60,35 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed, setCollapsed }) => {
         { id: '/report', icon: FileText, label: 'Reports' },
       ]
     }
-  ];
+  ].map(section => ({
+    ...section, items: section.items.filter(item => canVisit(role, item.id)),
+  })).filter(section => section.items.length > 0);
 
   return (
-    <div className={`relative h-screen overflow-y-auto overflow-x-hidden bg-gray-100 border-r border-gray-200 transition-all duration-300 ${collapsed ? 'w-20' : 'w-64'}`}>
-      
-      {/* Gradient Overlay Layer */}
-      <div className="absolute inset-0 w-full h-full bg-gradient-to-r from-blue-50 via-white to-red-50 opacity-90 pointer-events-none z-0" />
-
-      <div className="relative z-10 h-full">
-        {/* Collapse/Expand Button */}
-        <div className="flex justify-end items-center px-2 pt-3 pb-1">
-          <button
-            onClick={() => setCollapsed(!collapsed)}
-            className="rounded-full p-2 bg-gray-300 hover:bg-gray-400 transition-colors shadow"
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            {collapsed ? <ChevronRight className="w-5 h-5 text-gray-700" /> : <ChevronLeft className="w-5 h-5 text-gray-700" />}
-          </button>
-        </div>
-
-        {menuSections.map((section, sectionIndex) => (
-          <div key={sectionIndex} className="mb-6">
-            <div className={`px-5 pb-2 ${collapsed ? 'hidden' : ''}`}>
-              <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                {section.title}
-              </h3>
-            </div>
-            <nav className="space-y-1">
-              {section.items.map((item) => {
-                const Icon = item.icon;
-                const isActive = currentPath === item.id;
-                // Special logic for Tickets button
-                const isTickets = item.id === '/tickets';
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      if (isTickets && user && user.email === 'ithelpdesk@rr.com.in') {
-                        navigate('/it-tickets');
-                      } else {
-                        navigate(item.id);
-                      }
-                    }}
-                    className={`w-full flex items-center transition-all duration-200 border-l-2 px-2 py-2.5 text-sm font-medium rounded-md ${
-                      isActive
-                        ? 'bg-blue-100 text-blue-800 border-blue-500'
-                        : 'text-gray-700 border-transparent hover:bg-blue-600 hover:text-white'
-
-                    } ${collapsed ? 'justify-center px-0' : 'px-5'}`}
-                  >
-                    <Icon className={`w-5 h-5 ${isActive ? 'text-blue-600' : 'text-gray-500'} transition-colors`} />
-                    {!collapsed && <span className="ml-3 truncate">{item.label}</span>}
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
-        ))}
+    <>
+      <div className="monitor-brand" role="img" aria-label="RR Group">
+        <div className="monitor-logo"><img src={logo} alt="" /></div>
+        <span className="monitor-wordmark"><b>R</b><b>R</b> Group</span>
       </div>
-    </div>
+      <nav aria-label="Main navigation">
+        {menuSections.map(section => (
+          <section key={section.title}>
+            <h2>{section.title}</h2>
+            {section.items.map(({ id, label, icon: Icon }) => (
+              <button key={id} title={label} aria-label={label}
+                aria-current={currentPath === id ? 'page' : undefined}
+                onClick={() => { navigate(id); onNavigate?.(); }}>
+                <Icon size={18} /><span>{label}</span>
+              </button>
+            ))}
+          </section>
+        ))}
+      </nav>
+      <button className="nav-collapse" onClick={() => setCollapsed(!collapsed)}
+        aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+        {collapsed ? <ChevronRight size={18} /> : <><ChevronLeft size={18} /><span>Collapse sidebar</span></>}
+      </button>
+    </>
   );
 };
 
